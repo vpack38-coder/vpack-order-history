@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบค้นหาและบันทึกประวัติการสั่งซื้อสติ๊กเกอร์</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231c7ed6'/%3E%3Cpath d='M9 8h14v3H9zM9 14h14v3H9zM9 20h9v3H9z' fill='%23fff'/%3E%3Ccircle cx='24' cy='22' r='4' fill='%23ffd43b'/%3E%3C/svg%3E">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Google Fonts (Kanit & Inter) -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Kanit', sans-serif;
+            background-color: #f8fafc;
+        }
+        .badge-proof { background-color: #fef3c7; color: #92400e; }
+        .badge-run1 { background-color: #dbeafe; color: #1e40af; }
+        .badge-reprint { background-color: #e0e7ff; color: #3730a3; }
+        .badge-rush { background-color: #fee2e2; color: #991b1b; }
+        /* ตารางประวัติการสั่งผลิต: ใช้ Tahoma (ตัวเลข/อังกฤษ) แล้ว fallback เป็น Kanit สำหรับข้อความภาษาไทย */
+        .history-table { font-family: 'Tahoma', 'Kanit', sans-serif; }
+
+        /* === โหมดพิมพ์ / PDF ===
+           #printArea ถูกซ่อนอยู่ตลอดเวลาบนหน้าจอ (display:none ผ่าน inline style)
+           ตอนกด "พิมพ์ / PDF" เราจะ generate เนื้อหาใส่ไว้ใน #printArea แล้วเปิดให้แสดง
+           ก่อนสั่ง window.print() จากนั้น @media print จะซ่อนทุกอย่างยกเว้น #printArea */
+        #printArea { display: none; }
+        @media print {
+            @page { size: A4 landscape; margin: 12mm; }
+            body * { visibility: hidden; }
+            #printArea, #printArea * { visibility: visible; }
+            #printArea { display: block !important; position: absolute; left: 0; top: 0; width: 100%; }
+        }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <!-- Header / Navbar -->
+    <header class="bg-slate-900 text-white shadow-md sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 py-4 flex flex-wrap justify-between items-center gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="bg-indigo-600 p-2.5 rounded-lg text-white">
+                    <i class="fa-solid fa-tags text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-semibold tracking-wide">Label Order History App</h1>
+                    <p class="text-xs text-slate-400">ระบบเช็กประวัติราคาและบันทึกงานโรงพิมพ์</p>
+                </div>
+            </div>
+            <button onclick="openAddModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium shadow flex items-center gap-2 transition-all">
+                <i class="fa-solid fa-plus"></i> บันทึกสั่งซื้อใหม่
+            </button>
+        </div>
+    </header>
+
+    <!-- Tabs -->
+    <div class="max-w-7xl mx-auto px-4 pt-4">
+        <div class="inline-flex bg-slate-200/70 rounded-xl p-1 gap-1">
+            <button id="tabBtnHistory" onclick="showTab('history')" class="px-4 py-2 text-sm font-semibold rounded-lg transition-all">
+                <i class="fa-solid fa-clock-rotate-left mr-1"></i> ประวัติ / ค้นหา
+            </button>
+            <button id="tabBtnReport" onclick="showTab('report')" class="px-4 py-2 text-sm font-semibold rounded-lg transition-all">
+                <i class="fa-solid fa-chart-column mr-1"></i> รายงาน
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Container (Tab: ประวัติ) -->
+    <main id="tabHistory" class="max-w-7xl mx-auto px-4 py-6">
+
+        <!-- Search Section -->
+        <section class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 mb-6">
+            <label for="searchInput" class="block text-sm font-semibold text-slate-700 mb-2">
+                <i class="fa-solid fa-magnifying-glass text-indigo-600 mr-1"></i> ค้นหารหัสงาน (Job Code), ชื่อลูกค้า หรือ ชื่อสินค้า
+            </label>
+            <div class="relative">
+                <input type="text" id="searchInput" placeholder="พิมพ์รหัสงาน ชื่อลูกค้า หรือ ชื่อสินค้า เช่น qlp-45x250-PPWG-PAN..." 
+                    class="w-full pl-11 pr-24 py-3.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-slate-900 font-medium text-lg shadow-sm transition-all"
+                    oninput="handleSearch()">
+                <div class="absolute left-4 top-4 text-slate-400 text-lg">
+                    <i class="fa-solid fa-barcode"></i>
+                </div>
+                <button onclick="clearSearch()" class="absolute right-3 top-2.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-medium rounded-lg transition-all">
+                    ล้างคำค้น
+                </button>
+            </div>
+            <!-- Quick Suggestion Tags -->
+            <div class="flex flex-wrap items-center gap-2 mt-3 text-xs text-slate-500">
+                <span class="font-medium">ตัวอย่างรหัสงานด่วน:</span>
+                <button onclick="setSearch('qlp-45x250-PPWG-PAN')" class="bg-slate-100 hover:bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-md transition-all">qlp-45x250-PPWG-PAN</button>
+                <button onclick="setSearch('qlp-40x250-PPWGPAN')" class="bg-slate-100 hover:bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-md transition-all">qlp-40x250-PPWGPAN</button>
+            </div>
+
+            <!-- Advanced Filters: ช่วงวันที่ / ช่วงเลขที่ P/O -->
+            <div class="mt-4 pt-4 border-t border-slate-200">
+                <p class="text-xs font-semibold text-slate-700 mb-2">
+                    <i class="fa-solid fa-filter text-indigo-600 mr-1"></i> ตัวกรองเพิ่มเติม (ไม่บังคับ)
+                </p>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                        <label class="block text-[11px] text-slate-500 mb-1">วันที่สั่งซื้อ (จาก)</label>
+                        <input type="date" id="filterDateFrom" onchange="handleSearch()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-500 mb-1">วันที่สั่งซื้อ (ถึง)</label>
+                        <input type="date" id="filterDateTo" onchange="handleSearch()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-500 mb-1">เลขที่ P/O (จาก)</label>
+                        <input type="text" inputmode="numeric" id="filterPOFrom" placeholder="เช่น 7800" oninput="handleSearch()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-500 mb-1">เลขที่ P/O (ถึง)</label>
+                        <input type="text" inputmode="numeric" id="filterPOTo" placeholder="เช่น 7900" oninput="handleSearch()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                </div>
+                <button onclick="clearFilters()" class="mt-2 text-[11px] text-slate-500 hover:text-red-600 underline">
+                    <i class="fa-solid fa-rotate-left mr-1"></i>ล้างตัวกรองช่วงวันที่ / P/O
+                </button>
+            </div>
+        </section>
+
+        <!-- Dynamic Summary Cards (Show when searching) -->
+        <div id="summaryCards" class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 hidden">
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 border-l-4 border-l-indigo-600">
+                <p class="text-xs text-slate-500 font-medium">รหัสงานที่ค้นหา</p>
+                <h3 id="cardJobCode" class="text-lg font-bold text-slate-900 mt-1 truncate">-</h3>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 border-l-4 border-l-blue-500">
+                <p class="text-xs text-slate-500 font-medium">สั่งซื้อไปแล้วทั้งหมด</p>
+                <h3 id="cardTotalOrders" class="text-2xl font-bold text-blue-600 mt-1">0 <span class="text-sm font-normal text-slate-500">ครั้ง</span></h3>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 border-l-4 border-l-amber-500">
+                <p class="text-xs text-slate-500 font-medium">ราคาฐานผลิตจริง (รอบ 1)</p>
+                <h3 id="cardBasePrice" class="text-2xl font-bold text-amber-600 mt-1">0.00 <span class="text-sm font-normal text-slate-500">บาท</span></h3>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 border-l-4 border-l-emerald-500">
+                <p class="text-xs text-slate-500 font-medium">ราคาล่าสุด (รอบล่าสุด)</p>
+                <h3 id="cardLatestPrice" class="text-2xl font-bold text-emerald-600 mt-1">0.00 <span class="text-sm font-normal text-slate-500">บาท</span></h3>
+            </div>
+        </div>
+
+        <!-- History Results Table -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-5 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3">
+                <h2 class="font-bold text-slate-800 text-lg flex items-center gap-2">
+                    <i class="fa-solid fa-clock-rotate-left text-indigo-600"></i> ประวัติการสั่งผลิต
+                </h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="resultCount" class="text-xs font-semibold bg-slate-100 text-slate-600 px-3 py-1 rounded-full">พบ 0 รายการ</span>
+
+                    <!-- Sort Toggle -->
+                    <div class="flex items-center gap-1 bg-slate-100 rounded-lg p-1">
+                        <button onclick="setSortMode('recent')" id="sortBtnRecent" class="px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all">
+                            <i class="fa-solid fa-clock"></i> เรียงล่าสุด
+                        </button>
+                        <button onclick="setSortMode('date')" id="sortBtnDate" class="px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all">
+                            <i id="sortDateIcon" class="fa-solid fa-arrow-down-short-wide"></i> เรียงตามวันที่
+                        </button>
+                    </div>
+
+                    <!-- Copy for LINE -->
+                    <button onclick="copyForLine()" class="px-3 py-1.5 bg-green-500 hover:bg-green-600 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition-all">
+                        <i class="fa-brands fa-line"></i> คัดลอกส่ง LINE
+                    </button>
+
+                    <!-- Print / PDF -->
+                    <button onclick="printReport()" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition-all">
+                        <i class="fa-solid fa-print"></i> พิมพ์ / PDF
+                    </button>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="history-table w-full text-left text-sm text-slate-600">
+                    <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200 font-semibold">
+                        <tr>
+                            <th class="py-2.5 px-4 text-center">รอบที่ (Run)</th>
+                            <th class="py-2.5 px-4">วันที่สั่งซื้อ</th>
+                            <th class="py-2.5 px-4 whitespace-nowrap">P/O No.</th>
+                            <th class="py-2.5 px-4 w-[28ch]">รหัสงาน / ลูกค้า</th>
+                            <th class="py-2.5 px-4">ชื่อสินค้า / Spec</th>
+                            <th class="py-2.5 px-4 text-right whitespace-nowrap">จำนวนสั่ง</th>
+                            <th class="py-2.5 px-4 text-right whitespace-nowrap">ราคา/หน่วย</th>
+                            <th class="py-2.5 px-4 text-right whitespace-nowrap">ส่วนต่างราคา</th>
+                            <th class="py-2.5 px-4">หมายเหตุ / เงื่อนไข</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyTableBody" class="divide-y divide-slate-100">
+                        <!-- Dynamic rows will be inserted here -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Empty State -->
+            <div id="emptyState" class="text-center py-12">
+                <i class="fa-solid fa-box-open text-4xl text-slate-300 mb-3"></i>
+                <p class="text-slate-500 font-medium">พิมพ์ค้นหารหัสงานด้านบนเพื่อดูประวัติราคา</p>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Tab: รายงาน -->
+    <main id="tabReport" class="max-w-7xl mx-auto px-4 py-6 hidden">
+        <section class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 mb-6">
+            <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+                <h2 class="font-bold text-slate-800 text-lg flex items-center gap-2">
+                    <i class="fa-solid fa-chart-column text-indigo-600"></i> รายงานสรุปการสั่งผลิต
+                </h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button onclick="copyReportForLine()" class="px-3 py-1.5 bg-green-500 hover:bg-green-600 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5">
+                        <i class="fa-brands fa-line"></i> คัดลอกส่ง LINE
+                    </button>
+                    <button onclick="exportReportCSV()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-csv"></i> ดาวน์โหลด CSV (Excel)
+                    </button>
+                    <button onclick="printReportTab()" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5">
+                        <i class="fa-solid fa-print"></i> พิมพ์ / PDF
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-1">วันที่สั่งซื้อ (จาก)</label>
+                    <input type="date" id="rDateFrom" onchange="renderReport()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-1">วันที่สั่งซื้อ (ถึง)</label>
+                    <input type="date" id="rDateTo" onchange="renderReport()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-500 mb-1">ลูกค้า</label>
+                    <select id="rCustomer" onchange="renderReport()" class="w-full p-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 bg-white">
+                        <option value="">ทุกลูกค้า</option>
+                    </select>
+                </div>
+                <div class="flex items-end">
+                    <label class="flex items-center gap-2 text-sm text-slate-600 pb-2 cursor-pointer">
+                        <input type="checkbox" id="rIncludeProof" onchange="renderReport()" class="w-4 h-4 accent-indigo-600"> รวมงานปรู๊ฟ
+                    </label>
+                </div>
+            </div>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                <div class="relative flex-1 min-w-[260px]">
+                    <i class="fa-solid fa-box-open absolute left-3 top-3 text-slate-400 text-sm"></i>
+                    <input type="text" id="rProduct" list="rProductList" oninput="renderReport()" autocomplete="off"
+                        placeholder="เลือก/พิมพ์สินค้า (รหัสงาน หรือชื่อสินค้า) — เว้นว่าง = ทุกสินค้า"
+                        class="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    <datalist id="rProductList"></datalist>
+                </div>
+                <button onclick="openPicker('report')" class="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-lg flex items-center gap-1.5">
+                    <i class="fa-solid fa-list"></i> เลือกจากรายการสินค้า
+                </button>
+                <button onclick="clearReportProduct()" class="text-[11px] text-slate-500 hover:text-red-600 underline">ล้างสินค้า</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 mt-3 text-xs">
+                <span class="text-slate-500 font-medium">ช่วงเวลาด่วน:</span>
+                <button onclick="setReportRange('month')" class="bg-slate-100 hover:bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-md">เดือนนี้</button>
+                <button onclick="setReportRange('lastmonth')" class="bg-slate-100 hover:bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-md">เดือนที่แล้ว</button>
+                <button onclick="setReportRange('quarter')" class="bg-slate-100 hover:bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-md">3 เดือนล่าสุด</button>
+                <button onclick="setReportRange('year')" class="bg-slate-100 hover:bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-md">ปีนี้</button>
+                <button onclick="setReportRange('all')" class="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2.5 py-1 rounded-md">ทั้งหมด</button>
+            </div>
+        </section>
+
+        <div id="reportBody"></div>
+    </main>
+
+    <!-- Modal Form: Add New Order -->
+    <div id="addModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center p-4 z-50 hidden">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden transform transition-all">
+            <div class="bg-slate-900 text-white px-6 py-4 flex justify-between items-center">
+                <h3 class="font-bold text-lg flex items-center gap-2">
+                    <i class="fa-solid fa-square-plus text-emerald-400"></i> บันทึกรายการสั่งซื้อใหม่ (Add Order)
+                </h3>
+                <button onclick="closeAddModal()" class="text-slate-400 hover:text-white text-xl">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <form id="orderForm" onsubmit="saveNewOrder(event)" class="p-6 space-y-4">
+                <button type="button" onclick="openPicker()" class="w-full py-2.5 border-2 border-dashed border-indigo-300 text-indigo-700 hover:bg-indigo-50 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all">
+                    <i class="fa-solid fa-box-open"></i> เลือกจากสินค้าเดิม (ที่เคยสั่งแล้ว)
+                </button>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">รหัสงาน (Job Code) *</label>
+                        <input type="text" id="formJobCode" required list="jobCodeList" autocomplete="off" placeholder="qlp-45x250-PPWG-PAN" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                        <datalist id="jobCodeList"></datalist>
+                        <p class="text-[11px] text-slate-400 mt-1">พิมพ์/เลือกรหัสงานเดิม ระบบจะดึงชื่อลูกค้า/ชื่อสินค้าให้อัตโนมัติ (หรือพิมพ์/เลือกชื่อสินค้าเดิมด้านล่าง แล้วระบบจะดึงรหัสงานกลับมาให้เช่นกัน)</p>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">ชื่อลูกค้า *</label>
+                        <input type="text" id="formCustomer" required list="customerList" autocomplete="off" placeholder="ควอลิตี้ ลาเบล" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                        <datalist id="customerList"></datalist>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">ชื่อสินค้า / Spec งาน</label>
+                    <input type="text" id="formSpec" list="specList" autocomplete="off" placeholder="สติ๊กเกอร์ม้วน PP ขาวเงา ขนาด 45x250mm." class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    <datalist id="specList"></datalist>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">วันที่สั่งซื้อ *</label>
+                        <input type="date" id="formDate" required class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">เลขที่ P/O</label>
+                        <input type="text" id="formPO" placeholder="7832" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                </div>
+                <!-- หมายเหตุ: เอาช่องเลือก "รอบที่ (Run No.)" ออกแล้ว เพราะให้สูตรใน Google Sheets
+                     (Column F) เป็นผู้คำนวณเลขรอบให้อัตโนมัติ ไม่ต้องให้ผู้ใช้เลือกเองที่หน้าเว็บอีกต่อไป -->
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">จำนวนที่สั่ง (ดวง/ชิ้น) *</label>
+                        <input type="number" id="formQty" required placeholder="45000" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 font-semibold">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">ราคาต่อหน่วย (บาท) *</label>
+                        <input type="number" step="0.01" id="formUnitPrice" required placeholder="0.55" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 font-semibold text-indigo-700">
+                        <p id="priceHint" class="text-[11px] text-indigo-600 mt-1 hidden"></p>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">หมายเหตุ / เหตุผลปรับราคา</label>
+                    <input type="text" id="formNotes" placeholder="Reprint - ลูกค้าขอต่อ 0.55 บาท (อ้างค่าน้ำมัน / ส่งฟรี)" class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                    <!-- Quick Note Chips -->
+                    <div class="flex flex-wrap gap-1.5 mt-2">
+                        <button type="button" onclick="addNoteChip('Reprint - ยืนราคาเดิม')" class="text-[11px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded text-slate-600">+ Reprint ยืนราคาเดิม</button>
+                        <button type="button" onclick="addNoteChip('Reprint - ลูกค้าขอต่อราคา')" class="text-[11px] bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded text-slate-600">+ ลูกค้าขอต่อราคา</button>
+                        <button type="button" onclick="addNoteChip('งานด่วน 3-5 วัน (+0.10 ค่าแทรกคิว)')" class="text-[11px] bg-red-50 hover:bg-red-100 text-red-700 px-2 py-0.5 rounded">+ งานด่วน 3-5 วัน</button>
+                        <button type="button" onclick="addNoteChip('รวมค่าบล็อกโรตารี่แล้ว')" class="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-700 px-2 py-0.5 rounded">+ รวมค่าบล็อก</button>
+                    </div>
+                </div>
+
+                <div class="pt-4 border-t border-slate-200 flex justify-end gap-3">
+                    <button type="button" onclick="closeAddModal()" class="px-5 py-2.5 border border-slate-300 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-50">ยกเลิก</button>
+                    <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold shadow">บันทึกข้อมูลลง Sheets</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: เลือกสินค้าเดิม -->
+    <div id="pickerModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center p-4 z-[55] hidden">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-3xl overflow-hidden flex flex-col" style="max-height:85vh;">
+            <div class="bg-indigo-900 text-white px-6 py-4 flex justify-between items-center">
+                <h3 class="font-bold text-base flex items-center gap-2"><i class="fa-solid fa-box-open text-emerald-400"></i> เลือกสินค้าเดิม</h3>
+                <button onclick="closePicker()" class="text-slate-300 hover:text-white text-xl"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="p-4 border-b border-slate-200">
+                <input type="text" id="pickerSearch" oninput="renderPicker()" autocomplete="off" placeholder="พิมพ์กรองตามรหัสงาน / ลูกค้า / ชื่อสินค้า..." class="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500">
+                <p id="pickerCount" class="text-[11px] text-slate-400 mt-1"></p>
+            </div>
+            <div id="pickerList" class="overflow-y-auto p-3 space-y-2"></div>
+        </div>
+    </div>
+
+    <!-- Loading / Error banner -->
+    <div id="loginBox" class="hidden fixed inset-0 z-[70] flex items-center justify-center" style="background:linear-gradient(135deg,#1e2b3c,#1c7ed6)">
+        <form id="lgForm" class="bg-white rounded-xl shadow-2xl p-6 w-80">
+            <div class="text-lg font-semibold text-slate-800">ประวัติการสั่งซื้อ</div>
+            <div class="text-sm text-slate-500 mb-3">เข้าสู่ระบบด้วยบัญชี vpack-sales</div>
+            <input id="lgEmail" type="email" required placeholder="อีเมล" autocomplete="username" class="w-full border rounded px-3 py-2 mb-2">
+            <input id="lgPass" type="password" required placeholder="รหัสผ่าน" autocomplete="current-password" class="w-full border rounded px-3 py-2">
+            <div id="lgErr" class="text-red-600 text-sm min-h-[20px] mt-1"></div>
+            <button id="lgBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white rounded py-2 font-semibold">เข้าสู่ระบบ</button>
+        </form>
+    </div>
+    <div class="fixed bottom-2 right-3 z-[50] text-xs text-slate-400 print:hidden"><span id="whoami"></span> · <a href="#" onclick="logout();return false" class="underline">ออกจากระบบ</a></div>
+    <div id="statusBanner" class="fixed top-2 left-1/2 -translate-x-1/2 z-[60] hidden px-4 py-2 rounded-lg text-sm font-semibold shadow-lg"></div>
+
+    <!-- Printable Report Area: ซ่อนอยู่บนหน้าจอเสมอ ใช้ตอนกด "พิมพ์ / PDF" เท่านั้น (ดู @media print) -->
+    <div id="printArea"></div>
+
+    <!-- JavaScript Data Logic -->
+    <script>
+        // === ฐานข้อมูล Supabase (โปรเจกต์ vpack-sales ตาราง orders) ===
+        const SB = supabase.createClient('https://aoufhqguqopzwomgmgef.supabase.co', 'sb_publishable_VulSUQpn7BuY02VyxLJPTg_WybvTq0s');
+        async function ensureLogin() {
+            const { data: { session } } = await SB.auth.getSession();
+            if (!session) { await askLogin(); return ensureLogin(); }
+            const { data, error } = await SB.from('app_users').select('role').eq('user_id', session.user.id).maybeSingle();
+            if (error) throw error;
+            if (!data) { await SB.auth.signOut(); await askLogin('บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งานระบบ'); return ensureLogin(); }
+            document.getElementById('whoami').innerText = session.user.email;
+            return session;
+        }
+        function askLogin(msg) {
+            return new Promise(done => {
+                const box = document.getElementById('loginBox');
+                document.getElementById('lgErr').innerText = msg || '';
+                try { document.getElementById('lgEmail').value = document.getElementById('lgEmail').value || localStorage.getItem('voh-email') || ''; } catch (e) {}
+                box.classList.remove('hidden');
+                setTimeout(() => document.getElementById(document.getElementById('lgEmail').value ? 'lgPass' : 'lgEmail').focus(), 50);
+                document.getElementById('lgForm').onsubmit = async ev => {
+                    ev.preventDefault();
+                    const email = document.getElementById('lgEmail').value.trim(), password = document.getElementById('lgPass').value;
+                    const btn = document.getElementById('lgBtn'); btn.disabled = true;
+                    const { error } = await SB.auth.signInWithPassword({ email, password });
+                    btn.disabled = false;
+                    if (error) { document.getElementById('lgErr').innerText = /invalid/i.test(error.message) ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' : error.message; return; }
+                    try { localStorage.setItem('voh-email', email); } catch (e) {}
+                    document.getElementById('lgPass').value = ''; box.classList.add('hidden'); done();
+                };
+            });
+        }
+        async function logout() { await SB.auth.signOut(); dbData = []; handleSearch(); renderReport(); loadData(); }
+        // แปลงแถวจากฐานข้อมูลให้หน้าตาเหมือนข้อมูลที่เคยได้จาก Apps Script
+        function fromDbRow(r) {
+            const d = r.order_date ? r.order_date.split('-') : null;
+            return { jobCode: r.job_code, customerName: r.customer_name, productSpec: r.product_spec,
+                orderDate: d ? `${d[2]}/${d[1]}/${d[0]}` : '', poNo: r.po_no || '', runNo: r.run_no ?? '',
+                qty: r.qty, unitPrice: r.unit_price, totalAmount: r.total_amount, priceDiff: r.price_diff ?? '', note: r.note || '' };
+        }
+
+        let dbData = []; // จะถูกโหลดจาก Google Sheet จริงผ่าน API_URL
+
+        // สถานะการเรียงลำดับตารางประวัติ (ไม่กระทบการคำนวณ "ราคาฐาน/ราคาล่าสุด" ใน summary card
+        // ซึ่งยึดตามลำดับที่บันทึกจริงในชีทเสมอ)
+        // mode: 'default' (ตามที่บันทึกในชีท) | 'recent' (ล่าสุดขึ้นก่อน) | 'date' (ตามวันที่)
+        let currentSort = { mode: 'default', dir: 'desc' };
+
+        // เก็บผลลัพธ์ล่าสุดไว้ใช้ตอนกด "พิมพ์ / PDF" และ "คัดลอกส่ง LINE"
+        // lastFiltered = เรียงตามลำดับที่บันทึกจริง (ใช้คำนวณราคาฐาน/ราคาล่าสุด)
+        // lastDisplay  = เรียงตามที่ผู้ใช้เลือกโชว์บนตาราง (ใช้แสดงในรายงาน)
+        let lastFiltered = [];
+        let lastDisplay = [];
+
+        function showStatus(msg, type = "info") {
+            const el = document.getElementById('statusBanner');
+            const colors = {
+                info: "bg-slate-800 text-white",
+                error: "bg-red-600 text-white",
+                success: "bg-emerald-600 text-white"
+            };
+            el.className = `fixed top-2 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-lg text-sm font-semibold shadow-lg ${colors[type] || colors.info}`;
+            el.innerText = msg;
+            el.classList.remove('hidden');
+        }
+        function hideStatus() {
+            document.getElementById('statusBanner').classList.add('hidden');
+        }
+
+        // แปลงข้อมูลที่ได้จาก Apps Script (getDataLog) ให้เป็นรูปแบบที่หน้าเว็บใช้แสดงผล
+        function normalizeRow(item) {
+            return {
+                jobCode: item.jobCode || "",
+                customer: item.customerName || "",
+                spec: item.productSpec || "",
+                date: item.orderDate || "",
+                dateISO: toISO(parseDate(item.orderDate)),
+                po: item.poNo || "",
+                runNo: String(item.runNo),
+                qty: Number(item.qty) || 0,
+                price: Number(item.unitPrice) || 0,
+                priceDiff: item.priceDiff, // อาจเป็นข้อความ ("ราคาฐาน"/"งานปรู๊ฟ") หรือตัวเลขส่วนต่างในรูป string
+                note: item.note || ""
+            };
+        }
+
+        // โหลดข้อมูลทั้งหมดจาก Google Sheet ผ่าน Web App
+        async function loadData() {
+            showStatus("กำลังโหลดข้อมูล...", "info");
+            try {
+                await ensureLogin();
+                const raw = [];
+                for (let from = 0; ; from += 1000) {
+                    const { data, error } = await SB.from('orders').select('*').order('id').range(from, from + 999);
+                    if (error) throw error;
+                    raw.push(...data); if (data.length < 1000) break;
+                }
+                dbData = raw.map(fromDbRow).map(normalizeRow);
+                populateDatalists();
+                hideStatus();
+            } catch (err) {
+                console.error(err);
+                showStatus("โหลดข้อมูลไม่สำเร็จ: " + (err.message || err), "error");
+            }
+            rebuildProductStats();
+            refreshReportFilters();
+            handleSearch();
+            renderReport();
+        }
+
+        // เติมตัวเลือก (datalist) ของรหัสงาน / ชื่อลูกค้า / ชื่อสินค้า จากข้อมูลที่เคยบันทึกไว้
+        // เพื่อให้ตอนคีย์ข้อมูลใหม่ เลือกจากของเดิมได้เลย ไม่ต้องพิมพ์ใหม่ทั้งหมด
+        function populateDatalists() {
+            const uniqueSorted = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
+
+            const jobCodes = uniqueSorted(dbData.map(d => d.jobCode));
+            document.getElementById('jobCodeList').innerHTML =
+                jobCodes.map(c => `<option value="${c}"></option>`).join('');
+
+            const customers = uniqueSorted(dbData.map(d => d.customer));
+            document.getElementById('customerList').innerHTML =
+                customers.map(c => `<option value="${c}"></option>`).join('');
+
+            const specs = uniqueSorted(dbData.map(d => d.spec));
+            document.getElementById('specList').innerHTML =
+                specs.map(c => `<option value="${c}"></option>`).join('');
+        }
+
+        // เมื่อพิมพ์/เลือกรหัสงานที่เคยมีอยู่แล้ว ให้ดึงชื่อลูกค้าและชื่อสินค้าล่าสุดของรหัสงานนั้นมาเติมให้อัตโนมัติ
+        // (เติมเฉพาะช่องที่ยังว่างอยู่ ไม่เขียนทับข้อมูลที่ผู้ใช้พิมพ์เองไปแล้ว)
+        // ถือว่า "ตรงกันแบบเป๊ะ" เท่านั้น (exact match, ไม่สนตัวพิมพ์เล็ก-ใหญ่) เพื่อกันการเติมผิดตัวตอนพิมพ์ยังไม่ครบ
+        function tryAutofillFromJobCode() {
+            const jobField = document.getElementById('formJobCode');
+            const val = jobField.value.trim();
+            if (!val) return;
+
+            const matches = dbData.filter(d => d.jobCode.toLowerCase() === val.toLowerCase());
+            if (matches.length === 0) return; // รหัสงานใหม่ที่ยังไม่เคยมีในฐานข้อมูล -> ไม่เติมอะไรให้ ผู้ใช้ต้องพิมพ์เอง
+
+            const latest = matches[matches.length - 1]; // รายการล่าสุดของรหัสงานนี้ในชีท
+            const customerField = document.getElementById('formCustomer');
+            const specField = document.getElementById('formSpec');
+
+            // เติมให้ตรงกับค่าจริงในฐานข้อมูล (สะกด/ตัวพิมพ์ใหญ่-เล็กถูกต้อง) เสมอเมื่อเจอรหัสตรงกัน
+            jobField.value = latest.jobCode;
+            customerField.value = latest.customer;
+            specField.value = latest.spec;
+            showPriceHint(latest.jobCode);
+        }
+
+        // กลับกัน: เมื่อพิมพ์/เลือก "ชื่อสินค้า" ที่เคยมีอยู่แล้ว ให้ดึงรหัสงาน + ชื่อลูกค้าของสินค้านั้นมาเติมให้อัตโนมัติ
+        function tryAutofillFromSpec() {
+            const specField = document.getElementById('formSpec');
+            const val = specField.value.trim();
+            if (!val) return;
+
+            const matches = dbData.filter(d => d.spec.toLowerCase() === val.toLowerCase());
+            if (matches.length === 0) return; // ชื่อสินค้าใหม่ ยังไม่เคยมีในฐานข้อมูล -> ไม่เติมอะไรให้
+
+            const latest = matches[matches.length - 1];
+            const jobField = document.getElementById('formJobCode');
+            const customerField = document.getElementById('formCustomer');
+
+            specField.value = latest.spec;
+            jobField.value = latest.jobCode;
+            customerField.value = latest.customer;
+            showPriceHint(latest.jobCode);
+        }
+
+        document.addEventListener("DOMContentLoaded", () => {
+            // Set today's date in form default
+            document.getElementById('formDate').value = new Date().toISOString().split('T')[0];
+            // ตั้งค่าปุ่มเรียงลำดับเริ่มต้น
+            updateSortButtonsUI();
+            // โหลดข้อมูลจริงจาก Google Sheet
+            loadData();
+
+            // ผูก event ให้ดึงชื่อลูกค้า/ชื่อสินค้าอัตโนมัติเมื่อพิมพ์หรือเลือกรหัสงานที่เคยมีอยู่แล้ว
+            // ใช้ทั้ง 'input' (ตอบสนองทันทีเมื่อคลิกเลือกจาก dropdown ของ datalist) และ 'change'/'blur' (ตอนพิมพ์เองแล้ว tab ออก)
+            const jobField = document.getElementById('formJobCode');
+            jobField.addEventListener('input', tryAutofillFromJobCode);
+            jobField.addEventListener('change', tryAutofillFromJobCode);
+            jobField.addEventListener('blur', tryAutofillFromJobCode);
+
+            // ผูก event แบบเดียวกันให้ช่อง "ชื่อสินค้า" ดึงรหัสงาน/ชื่อลูกค้าย้อนกลับ
+            const specField = document.getElementById('formSpec');
+            specField.addEventListener('input', tryAutofillFromSpec);
+            specField.addEventListener('change', tryAutofillFromSpec);
+            specField.addEventListener('blur', tryAutofillFromSpec);
+        });
+
+        // เรียงลำดับ array สำหรับแสดงผลบนตาราง (ไม่แก้ array ต้นฉบับ)
+        function getSortedForDisplay(arr) {
+            let sorted = [...arr];
+            if (currentSort.mode === 'recent') {
+                // "ล่าสุด" = รายการที่เพิ่งบันทึกล่าสุด (แถวท้ายสุดในชีท) ขึ้นก่อน
+                sorted.reverse();
+            } else if (currentSort.mode === 'date') {
+                sorted.sort((a, b) => (a.dateISO || '').localeCompare(b.dateISO || ''));
+                if (currentSort.dir === 'desc') sorted.reverse();
+            }
+            return sorted;
+        }
+
+        function setSortMode(mode) {
+            if (mode === 'date') {
+                // กดปุ่มเดิมซ้ำ = สลับ ใหม่->เก่า / เก่า->ใหม่
+                currentSort.dir = (currentSort.mode === 'date' && currentSort.dir === 'desc') ? 'asc' : 'desc';
+            }
+            currentSort.mode = mode;
+            updateSortButtonsUI();
+            handleSearch();
+        }
+
+        function updateSortButtonsUI() {
+            const activeClass = ['bg-white', 'shadow', 'text-indigo-700'];
+            const inactiveClass = ['text-slate-500'];
+            const btnRecent = document.getElementById('sortBtnRecent');
+            const btnDate = document.getElementById('sortBtnDate');
+            const dateIcon = document.getElementById('sortDateIcon');
+
+            btnRecent.classList.remove(...activeClass, ...inactiveClass);
+            btnDate.classList.remove(...activeClass, ...inactiveClass);
+            btnRecent.classList.add(...(currentSort.mode === 'recent' ? activeClass : inactiveClass));
+            btnDate.classList.add(...(currentSort.mode === 'date' ? activeClass : inactiveClass));
+
+            dateIcon.className = currentSort.dir === 'asc'
+                ? 'fa-solid fa-arrow-up-short-wide'
+                : 'fa-solid fa-arrow-down-short-wide';
+        }
+
+        function clearFilters() {
+            document.getElementById('filterDateFrom').value = "";
+            document.getElementById('filterDateTo').value = "";
+            document.getElementById('filterPOFrom').value = "";
+            document.getElementById('filterPOTo').value = "";
+            handleSearch();
+        }
+
+        function handleSearch() {
+            const query = document.getElementById('searchInput').value.trim().toLowerCase();
+            const tableBody = document.getElementById('historyTableBody');
+            const emptyState = document.getElementById('emptyState');
+            const summaryCards = document.getElementById('summaryCards');
+
+            const dateFrom = document.getElementById('filterDateFrom').value;
+            const dateTo = document.getElementById('filterDateTo').value;
+            const poFromRaw = document.getElementById('filterPOFrom').value.trim();
+            const poToRaw = document.getElementById('filterPOTo').value.trim();
+            const poFrom = parseFloat(poFromRaw);
+            const poTo = parseFloat(poToRaw);
+
+            let filtered = dbData;
+            if (query !== "") {
+                filtered = filtered.filter(item => 
+                    item.jobCode.toLowerCase().includes(query) || 
+                    item.customer.toLowerCase().includes(query) ||
+                    item.spec.toLowerCase().includes(query)
+                );
+            }
+            // กรองตามช่วงวันที่ (ใช้รูปแบบ YYYY-MM-DD เทียบกันตรงๆ ตามที่บันทึกจากฟอร์ม)
+            if (dateFrom) filtered = filtered.filter(item => item.dateISO && item.dateISO >= dateFrom);
+            if (dateTo) filtered = filtered.filter(item => item.dateISO && item.dateISO <= dateTo);
+            // กรองตามช่วงเลขที่ P/O (ต้องเป็นตัวเลขจึงจะเทียบช่วงได้ ถ้า P/O ไม่ใช่ตัวเลขจะถูกข้าม)
+            if (!isNaN(poFrom)) filtered = filtered.filter(item => { const p = parseFloat(item.po); return !isNaN(p) && p >= poFrom; });
+            if (!isNaN(poTo)) filtered = filtered.filter(item => { const p = parseFloat(item.po); return !isNaN(p) && p <= poTo; });
+
+            lastFiltered = filtered; // เก็บลำดับตามชีทจริง ไว้คำนวณราคาฐาน/ราคาล่าสุด
+
+            tableBody.innerHTML = "";
+            document.getElementById('resultCount').innerText = `พบ ${filtered.length} รายการ`;
+
+            if (filtered.length === 0) {
+                emptyState.classList.remove('hidden');
+                summaryCards.classList.add('hidden');
+                lastDisplay = [];
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+
+            // Update Summary Cards if searching specific job
+            if (query !== "") {
+                summaryCards.classList.remove('hidden');
+                document.getElementById('cardJobCode').innerText = filtered[0].jobCode;
+                document.getElementById('cardTotalOrders').innerHTML = `${filtered.length} <span class="text-sm font-normal text-slate-500">ครั้ง</span>`;
+                
+                const run1Item = filtered.find(i => i.runNo === "1") || filtered[0];
+                document.getElementById('cardBasePrice').innerHTML = `${run1Item.price.toFixed(2)} <span class="text-sm font-normal text-slate-500">บาท</span>`;
+                
+                const latestItem = filtered[filtered.length - 1];
+                document.getElementById('cardLatestPrice').innerHTML = `${latestItem.price.toFixed(2)} <span class="text-sm font-normal text-slate-500">บาท</span>`;
+            } else {
+                summaryCards.classList.add('hidden');
+            }
+
+            // Render Table Rows (เรียงลำดับตามที่ผู้ใช้เลือก)
+            const displayList = getSortedForDisplay(filtered);
+            lastDisplay = displayList;
+            displayList.forEach(row => {
+                let badgeClass = "badge-reprint";
+                if (row.runNo === "Proof") badgeClass = "badge-proof";
+                if (row.runNo === "1") badgeClass = "badge-run1";
+                if (row.note.includes("ด่วน")) badgeClass = "badge-rush";
+
+                // priceDiff จาก Sheet เป็นข้อความอยู่แล้ว: "ราคาฐาน", "งานปรู๊ฟ" หรือ ตัวเลข (เช่น "-0.04")
+                let diffText;
+                const diffRaw = row.priceDiff;
+                const diffNum = parseFloat(diffRaw);
+                if (diffRaw === "ราคาฐาน") {
+                    diffText = `<span class="text-indigo-600 text-xs font-semibold bg-indigo-50 px-2 py-0.5 rounded">ราคาฐาน</span>`;
+                } else if (diffRaw === "งานปรู๊ฟ") {
+                    diffText = `<span class="text-amber-600 text-xs font-semibold bg-amber-50 px-2 py-0.5 rounded">งานปรู๊ฟ</span>`;
+                } else if (!isNaN(diffNum)) {
+                    diffText = diffNum < 0 ? `<span class="text-emerald-600 font-bold">${diffNum.toFixed(2)}</span>` :
+                               diffNum > 0 ? `<span class="text-red-600 font-bold">+${diffNum.toFixed(2)}</span>` :
+                               `<span class="text-slate-400">0.00</span>`;
+                } else {
+                    diffText = `<span class="text-slate-400">-</span>`;
+                }
+
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50 transition-all";
+                tr.innerHTML = `
+                    <td class="py-2 px-4 text-center align-top">
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold ${badgeClass}">Run ${row.runNo}</span>
+                    </td>
+                    <td class="py-2 px-4 font-medium text-slate-700 align-top">${row.date}</td>
+                    <td class="py-2 px-4 align-top">${row.po || '-'}</td>
+                    <td class="py-2 px-4 align-top w-[28ch] max-w-[28ch]">
+                        <div class="font-bold text-slate-900 text-xs break-words leading-snug">${row.jobCode}</div>
+                        <div class="text-xs text-slate-500">${row.customer}</div>
+                    </td>
+                    <td class="py-2 px-4 text-xs text-slate-600 max-w-xs whitespace-normal break-words leading-snug align-top">${row.spec}</td>
+                    <td class="py-2 px-4 text-right font-bold text-slate-800 align-top">${row.qty.toLocaleString()}</td>
+                    <td class="py-2 px-4 text-right font-bold text-indigo-600 align-top">${row.price.toFixed(2)}</td>
+                    <td class="py-2 px-4 text-right align-top">${diffText}</td>
+                    <td class="py-2 px-4 text-xs text-slate-600 whitespace-normal break-words leading-snug align-top">${row.note}</td>
+                `;
+                tableBody.appendChild(tr);
+            });
+        }
+
+        function setSearch(code) {
+            document.getElementById('searchInput').value = code;
+            handleSearch();
+        }
+
+        function clearSearch() {
+            document.getElementById('searchInput').value = "";
+            handleSearch();
+        }
+
+        function openAddModal() {
+            hidePriceHint();
+            document.getElementById('addModal').classList.remove('hidden');
+        }
+
+        function closeAddModal() {
+            document.getElementById('addModal').classList.add('hidden');
+        }
+
+        function addNoteChip(text) {
+            const noteInput = document.getElementById('formNotes');
+            if (noteInput.value) {
+                noteInput.value += " | " + text;
+            } else {
+                noteInput.value = text;
+            }
+        }
+
+        async function saveNewOrder(e) {
+            e.preventDefault();
+            const jobCode = document.getElementById('formJobCode').value.trim();
+            const customerName = document.getElementById('formCustomer').value.trim();
+            const productSpec = document.getElementById('formSpec').value.trim();
+            const orderDate = document.getElementById('formDate').value;
+            const poNo = document.getElementById('formPO').value.trim();
+            const qty = parseFloat(document.getElementById('formQty').value);
+            const unitPrice = parseFloat(document.getElementById('formUnitPrice').value);
+            const note = document.getElementById('formNotes').value.trim();
+
+            const submitBtn = e.target.querySelector('button[type="submit"]');
+            const originalBtnText = submitBtn.innerText;
+            submitBtn.disabled = true;
+            submitBtn.innerText = "กำลังบันทึก...";
+            showStatus("กำลังบันทึกข้อมูล...", "info");
+
+            try {
+                await ensureLogin();
+                // คำนวณ "รอบที่" และ "ส่วนต่างราคา" แบบเดียวกับสูตรเดิมใน Google Sheet
+                const { data: same, error: e1 } = await SB.from('orders').select('run_no,unit_price,note').eq('job_code', jobCode).order('id');
+                if (e1) throw e1;
+                const isProof = /ปรู๊ฟ/.test(note);
+                const runNo = isProof ? 'Proof' : String(same.filter(r => !/ปรู๊ฟ/.test(r.note || '')).length + 1);
+                const base = same.find(r => String(r.run_no) === '1');
+                let priceDiff;
+                if (isProof) priceDiff = 'งานปรู๊ฟ';
+                else if (runNo === '1' || !base) priceDiff = 'ราคาฐาน';
+                else priceDiff = (unitPrice - Number(base.unit_price)).toFixed(2);
+                const { error } = await SB.from('orders').insert({ job_code: jobCode, customer_name: customerName || null, product_spec: productSpec || null,
+                    order_date: orderDate || null, po_no: poNo || null, run_no: runNo, qty, unit_price: unitPrice,
+                    total_amount: Math.round(qty * unitPrice * 100) / 100, price_diff: priceDiff, note: note || null });
+                if (error) throw error;
+
+                showStatus("บันทึกรายการสั่งซื้อสำเร็จ!", "success");
+                closeAddModal();
+                document.getElementById('orderForm').reset();
+                document.getElementById('formDate').value = new Date().toISOString().split('T')[0];
+
+                // โหลดข้อมูลล่าสุดใหม่ แล้วค้นหารหัสงานที่เพิ่งบันทึก
+                await loadData();
+                setSearch(jobCode);
+                setTimeout(hideStatus, 2500);
+            } catch (err) {
+                console.error(err);
+                showStatus("บันทึกไม่สำเร็จ: " + err.message, "error");
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerText = originalBtnText;
+            }
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.innerText = str ?? "";
+            return div.innerHTML;
+        }
+
+        // สร้างข้อความอธิบายช่วงตัวกรองที่ใช้อยู่ (แสดงในรายงานพิมพ์/ข้อความ LINE)
+        function getFilterDescription() {
+            const query = document.getElementById('searchInput').value.trim();
+            const dateFrom = document.getElementById('filterDateFrom').value;
+            const dateTo = document.getElementById('filterDateTo').value;
+            const poFrom = document.getElementById('filterPOFrom').value.trim();
+            const poTo = document.getElementById('filterPOTo').value.trim();
+
+            const lines = [];
+            if (query) lines.push(`ค้นหา: "${query}"`);
+            if (dateFrom || dateTo) lines.push(`ช่วงวันที่: ${dateFrom || 'ไม่ระบุ'} ถึง ${dateTo || 'ไม่ระบุ'}`);
+            if (poFrom || poTo) lines.push(`ช่วง P/O: ${poFrom || 'ไม่ระบุ'} ถึง ${poTo || 'ไม่ระบุ'}`);
+            return lines;
+        }
+
+        // === พิมพ์ / บันทึกเป็น PDF ===
+        // เอกสารที่สร้างคือ "ใบสรุปประวัติการสั่งพิมพ์" (Print History Summary) ไม่ใช่ใบเสนอราคา
+        // ใช้สำหรับให้เจ้านาย/ทีมงานดูย้อนหลังว่างานนี้เคยสั่งพิมพ์กี่ครั้ง แต่ละครั้งราคาเท่าไร
+        function printReport() {
+            if (!lastDisplay || lastDisplay.length === 0) {
+                showStatus("ไม่มีข้อมูลให้พิมพ์ กรุณาค้นหาก่อน", "error");
+                return;
+            }
+
+            const query = document.getElementById('searchInput').value.trim();
+            const filterLines = getFilterDescription();
+            const totalOrders = lastFiltered.length;
+            const run1Item = lastFiltered.find(i => i.runNo === "1") || lastFiltered[0];
+            const latestItem = lastFiltered[lastFiltered.length - 1];
+
+            const rowsHtml = lastDisplay.map(row => `
+                <tr>
+                    <td style="text-align:center;">Run ${escapeHtml(row.runNo)}</td>
+                    <td>${escapeHtml(row.date)}</td>
+                    <td>${escapeHtml(row.po) || '-'}</td>
+                    <td>${escapeHtml(row.jobCode)}<br><span style="font-size:10px;color:#555;">${escapeHtml(row.customer)}</span></td>
+                    <td>${escapeHtml(row.spec)}</td>
+                    <td style="text-align:right;">${row.qty.toLocaleString()}</td>
+                    <td style="text-align:right;">${row.price.toFixed(2)}</td>
+                    <td>${escapeHtml(row.note)}</td>
+                </tr>
+            `).join('');
+
+            const summaryHtml = query ? `
+                <div style="display:flex; gap:24px; margin:10px 0 14px; font-size:12px;">
+                    <div><b>สั่งพิมพ์ไปแล้วทั้งหมด:</b> ${totalOrders} ครั้ง</div>
+                    <div><b>ราคาฐาน (รอบ 1):</b> ${run1Item.price.toFixed(2)} บาท</div>
+                    <div><b>ราคาล่าสุด:</b> ${latestItem.price.toFixed(2)} บาท</div>
+                </div>
+            ` : `<div style="margin:10px 0 14px; font-size:12px;"><b>จำนวนรายการทั้งหมด:</b> ${totalOrders} รายการ</div>`;
+
+            const printArea = document.getElementById('printArea');
+            printArea.innerHTML = `
+                <div style="font-family:'Tahoma','Kanit',sans-serif; padding:8px; color:#111;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #333; padding-bottom:10px; margin-bottom:6px;">
+                        <div>
+                            <div style="font-size:18px; font-weight:bold;">ใบสรุปประวัติการสั่งพิมพ์</div>
+                            <div style="font-size:11px; color:#555;">Print / Production History Summary — ไม่ใช่เอกสารเสนอราคา</div>
+                        </div>
+                        <div style="text-align:right; font-size:11px; color:#555;">
+                            พิมพ์เมื่อ: ${new Date().toLocaleString('th-TH')}
+                        </div>
+                    </div>
+                    ${filterLines.length ? `<div style="font-size:11px; color:#444; margin-bottom:4px;">${filterLines.map(l => escapeHtml(l)).join(' &nbsp;|&nbsp; ')}</div>` : ''}
+                    ${summaryHtml}
+                    <table style="width:100%; border-collapse:collapse; font-size:11px;">
+                        <thead>
+                            <tr style="background:#eee;">
+                                <th style="border:1px solid #999; padding:4px;">รอบ</th>
+                                <th style="border:1px solid #999; padding:4px;">วันที่</th>
+                                <th style="border:1px solid #999; padding:4px;">P/O</th>
+                                <th style="border:1px solid #999; padding:4px;">รหัสงาน / ลูกค้า</th>
+                                <th style="border:1px solid #999; padding:4px;">สินค้า / Spec</th>
+                                <th style="border:1px solid #999; padding:4px;">จำนวน</th>
+                                <th style="border:1px solid #999; padding:4px;">ราคา/หน่วย</th>
+                                <th style="border:1px solid #999; padding:4px;">หมายเหตุ</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            `;
+            // เติม border ให้ทุกเซลล์ในตาราง (ทำแยกเพราะ template ด้านบนใส่ border เฉพาะ header)
+            printArea.querySelectorAll('td').forEach(td => td.style.border = '1px solid #ccc');
+            printArea.querySelectorAll('td, th').forEach(cell => cell.style.padding = cell.style.padding || '4px');
+
+            printArea.style.display = 'block';
+            window.print();
+        }
+
+        // ซ่อน printArea กลับหลังจากพิมพ์เสร็จ/ยกเลิก (กันไม่ให้ไปกินพื้นที่หน้าจอปกติ)
+        window.addEventListener('afterprint', () => {
+            const printArea = document.getElementById('printArea');
+            if (printArea) printArea.style.display = 'none';
+        });
+
+        // === คัดลอกสรุป ส่งทาง LINE ===
+        // สร้างข้อความล้วน (plain text) สรุปจำนวนครั้งที่พิมพ์และราคา เพื่อวางในแชท LINE ให้เจ้านายดูได้เลย
+        async function copyForLine() {
+            if (!lastFiltered || lastFiltered.length === 0) {
+                showStatus("ไม่มีข้อมูลให้คัดลอก กรุณาค้นหาก่อน", "error");
+                return;
+            }
+
+            const query = document.getElementById('searchInput').value.trim();
+            const filterLines = getFilterDescription();
+            const totalOrders = lastFiltered.length;
+            const run1Item = lastFiltered.find(i => i.runNo === "1") || lastFiltered[0];
+            const latestItem = lastFiltered[lastFiltered.length - 1];
+
+            let text = "";
+            text += "📦 สรุปประวัติการสั่งพิมพ์\n";
+            if (query) {
+                text += `รหัสงาน/คำค้น: ${lastFiltered[0].jobCode}\n`;
+                text += `ลูกค้า: ${lastFiltered[0].customer}\n`;
+            }
+            if (filterLines.length) text += filterLines.join(' | ') + "\n";
+            text += "\n";
+            if (query) {
+                text += `🔹 สั่งพิมพ์ไปแล้วทั้งหมด: ${totalOrders} ครั้ง\n`;
+                text += `🔹 ราคาฐาน (รอบ 1): ${run1Item.price.toFixed(2)} บาท\n`;
+                text += `🔹 ราคาล่าสุด: ${latestItem.price.toFixed(2)} บาท\n`;
+            } else {
+                text += `🔹 จำนวนรายการทั้งหมด: ${totalOrders} รายการ\n`;
+            }
+            text += "\nรายละเอียดแต่ละครั้ง:\n";
+            lastFiltered.forEach((row, idx) => {
+                text += `${idx + 1}) Run ${row.runNo} | ${row.date} | PO ${row.po || '-'} | จำนวน ${row.qty.toLocaleString()} | ${row.price.toFixed(2)} บาท\n`;
+            });
+            text += "\n(สรุปจากระบบ Label Order History App)";
+
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    // fallback สำหรับเบราว์เซอร์เก่า / LINE in-app browser ที่ไม่รองรับ Clipboard API
+                    const textarea = document.createElement('textarea');
+                    textarea.value = text;
+                    textarea.style.position = 'fixed';
+                    textarea.style.left = '-9999px';
+                    document.body.appendChild(textarea);
+                    textarea.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(textarea);
+                }
+                showStatus("คัดลอกสรุปแล้ว! ไปวางส่งใน LINE ได้เลย", "success");
+                setTimeout(hideStatus, 2500);
+            } catch (err) {
+                console.error(err);
+                showStatus("คัดลอกไม่สำเร็จ กรุณาลองใหม่", "error");
+            }
+        }
+
+        // ==========================================================
+        // ส่วนที่เพิ่มใหม่: วันที่ / Tab / เลือกสินค้าเดิม / รายงาน
+        // ==========================================================
+
+        // --- วันที่: รองรับทั้ง yyyy-mm-dd และ dd/MM/yyyy (Apps Script ส่งเป็น dd/MM/yyyy ถ้าชีทแปลงเป็นวันที่ให้) ---
+        function parseDate(s) {
+            if (!s) return null;
+            s = String(s).trim();
+            let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+            m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+            if (m) { let y = +m[3]; if (y > 2400) y -= 543; return new Date(y, +m[2] - 1, +m[1]); }
+            const d = new Date(s);
+            return isNaN(d) ? null : d;
+        }
+        function toISO(d) {
+            if (!d) return "";
+            const p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+        }
+        const fmt0 = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+        const fmt2 = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        function monthLabel(ym) {
+            const [y, m] = ym.split('-').map(Number);
+            return new Date(y, m - 1, 1).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+        }
+        function diffBadge(d) {
+            if (Math.abs(d) < 0.005) return `<span class="text-slate-400">0.00</span>`;
+            return d < 0 ? `<span class="text-emerald-600 font-bold">${fmt2(d)}</span>`
+                         : `<span class="text-red-600 font-bold">+${fmt2(d)}</span>`;
+        }
+
+        // --- Tab ---
+        function showTab(name) {
+            document.getElementById('tabHistory').classList.toggle('hidden', name !== 'history');
+            document.getElementById('tabReport').classList.toggle('hidden', name !== 'report');
+            const on = ['bg-white', 'shadow', 'text-indigo-700'], off = ['text-slate-500'];
+            [['tabBtnHistory', 'history'], ['tabBtnReport', 'report']].forEach(([id, n]) => {
+                const b = document.getElementById(id);
+                b.classList.remove(...on, ...off);
+                b.classList.add(...(name === n ? on : off));
+            });
+            if (name === 'report') renderReport();
+        }
+
+        // --- สถิติรายสินค้า (ใช้ทั้งปุ่มเลือกสินค้าเดิม และรายงาน) ---
+        let productStats = {};
+        function rebuildProductStats() {
+            const map = {};
+            dbData.forEach(r => { if (r.jobCode) (map[r.jobCode] = map[r.jobCode] || { jobCode: r.jobCode, rows: [] }).rows.push(r); });
+            Object.values(map).forEach(p => {
+                const last = p.rows[p.rows.length - 1];
+                const real = p.rows.filter(r => r.runNo !== "Proof");
+                p.customer = last.customer;
+                p.spec = last.spec;
+                p.count = p.rows.length;
+                p.base = real.find(r => r.runNo === "1") || real[0] || p.rows[0];
+                p.latest = real[real.length - 1] || last;
+                p.lastDate = p.rows.reduce((mx, r) => (r.dateISO && r.dateISO > mx ? r.dateISO : mx), "");
+                p.lastDateText = last.date;
+            });
+            productStats = map;
+        }
+
+        // --- เลือกสินค้าเดิม ---
+        let pickerList = [];
+        let pickerMode = 'form'; // 'form' = เติมฟอร์มสั่งซื้อ | 'report' = เลือกสินค้าให้แท็บรายงาน
+        function openPicker(mode) {
+            pickerMode = mode || 'form';
+            document.getElementById('pickerModal').classList.remove('hidden');
+            const s = document.getElementById('pickerSearch');
+            s.value = "";
+            renderPicker();
+            s.focus();
+        }
+        function closePicker() { document.getElementById('pickerModal').classList.add('hidden'); }
+        function renderPicker() {
+            const q = document.getElementById('pickerSearch').value.trim().toLowerCase();
+            let list = Object.values(productStats);
+            if (q) list = list.filter(p => p.jobCode.toLowerCase().includes(q) || p.customer.toLowerCase().includes(q) || p.spec.toLowerCase().includes(q));
+            list.sort((a, b) => (b.lastDate || "").localeCompare(a.lastDate || "")); // สั่งล่าสุดขึ้นก่อน
+            const total = list.length;
+            pickerList = list.slice(0, 100);
+            document.getElementById('pickerCount').innerText = total > 100 ? `พบ ${total} สินค้า (แสดง 100 รายการแรก — พิมพ์กรองเพิ่ม)` : `พบ ${total} สินค้า (เรียงตามสั่งล่าสุด)`;
+            const box = document.getElementById('pickerList');
+            if (pickerList.length === 0) { box.innerHTML = `<p class="text-center text-slate-400 py-8 text-sm">ไม่พบสินค้า</p>`; return; }
+            box.innerHTML = pickerList.map((p, i) => `
+                <button type="button" onclick="selectProduct(${i})" class="w-full text-left p-3 border border-slate-200 rounded-xl hover:border-indigo-400 hover:bg-indigo-50 transition-all">
+                    <div class="flex justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-900 text-sm break-words">${escapeHtml(p.jobCode)}</div>
+                            <div class="text-xs text-slate-500">${escapeHtml(p.customer)}</div>
+                            <div class="text-xs text-slate-600 mt-0.5 break-words">${escapeHtml(p.spec)}</div>
+                        </div>
+                        <div class="text-right shrink-0 text-xs">
+                            <div class="text-indigo-600 font-bold text-sm">${fmt2(p.latest.price)} บาท</div>
+                            <div class="text-slate-400">สั่งแล้ว ${p.count} ครั้ง</div>
+                            <div class="text-slate-400">ล่าสุด ${escapeHtml(p.lastDateText)}</div>
+                        </div>
+                    </div>
+                </button>`).join('');
+        }
+        function selectProduct(i) {
+            const p = pickerList[i];
+            if (!p) return;
+            if (pickerMode === 'report') {
+                document.getElementById('rProduct').value = p.jobCode;
+                closePicker();
+                renderReport();
+                return;
+            }
+            document.getElementById('formJobCode').value = p.jobCode;
+            document.getElementById('formCustomer').value = p.customer;
+            document.getElementById('formSpec').value = p.spec;
+            document.getElementById('formUnitPrice').value = p.latest.price;   // เติมราคารอบล่าสุดให้ (แก้ไขได้)
+            showPriceHint(p.jobCode);
+            closePicker();
+            document.getElementById('formQty').focus();
+        }
+        function showPriceHint(jobCode) {
+            const el = document.getElementById('priceHint');
+            const p = productStats[jobCode];
+            if (!el || !p) { hidePriceHint(); return; }
+            el.innerText = `ราคารอบล่าสุด ${fmt2(p.latest.price)} บาท (Run ${p.latest.runNo}, ${p.latest.date}) • ราคาฐาน ${fmt2(p.base.price)} บาท`;
+            el.classList.remove('hidden');
+        }
+        function hidePriceHint() {
+            const el = document.getElementById('priceHint');
+            if (el) el.classList.add('hidden');
+        }
+
+        // --- รายงาน ---
+        let lastReportRows = [];
+
+        function refreshReportFilters() {
+            const sel = document.getElementById('rCustomer');
+            const cur = sel.value;
+            const customers = [...new Set(dbData.map(d => d.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
+            sel.innerHTML = `<option value="">ทุกลูกค้า</option>` + customers.map(c => `<option value="${escapeHtml(c).replace(/"/g, '&quot;')}">${escapeHtml(c)}</option>`).join('');
+            sel.value = customers.includes(cur) ? cur : "";
+            document.getElementById('rProductList').innerHTML = Object.keys(productStats).sort((a, b) => a.localeCompare(b, 'th')).map(c => `<option value="${escapeHtml(c).replace(/"/g, '&quot;')}"></option>`).join('');
+        }
+
+        function clearReportProduct() { document.getElementById('rProduct').value = ""; renderReport(); }
+
+        function setReportRange(kind) {
+            const now = new Date();
+            let from = "", to = "";
+            if (kind === 'month') { from = toISO(new Date(now.getFullYear(), now.getMonth(), 1)); to = toISO(now); }
+            else if (kind === 'lastmonth') { from = toISO(new Date(now.getFullYear(), now.getMonth() - 1, 1)); to = toISO(new Date(now.getFullYear(), now.getMonth(), 0)); }
+            else if (kind === 'quarter') { from = toISO(new Date(now.getFullYear(), now.getMonth() - 2, 1)); to = toISO(now); }
+            else if (kind === 'year') { from = toISO(new Date(now.getFullYear(), 0, 1)); to = toISO(now); }
+            document.getElementById('rDateFrom').value = from;
+            document.getElementById('rDateTo').value = to;
+            renderReport();
+        }
+
+        function getReportRows() {
+            const from = document.getElementById('rDateFrom').value;
+            const to = document.getElementById('rDateTo').value;
+            const cust = document.getElementById('rCustomer').value;
+            const inc = document.getElementById('rIncludeProof').checked;
+            const prod = document.getElementById('rProduct').value.trim().toLowerCase();
+            return dbData.filter(r => {
+                if (!inc && r.runNo === "Proof") return false;
+                if (prod && !(r.jobCode.toLowerCase().includes(prod) || r.spec.toLowerCase().includes(prod))) return false;
+                if (cust && r.customer !== cust) return false;
+                if (from && (!r.dateISO || r.dateISO < from)) return false;
+                if (to && (!r.dateISO || r.dateISO > to)) return false;
+                return true;
+            });
+        }
+
+        function getReportFilterText() {
+            const from = document.getElementById('rDateFrom').value;
+            const to = document.getElementById('rDateTo').value;
+            const cust = document.getElementById('rCustomer').value;
+            const inc = document.getElementById('rIncludeProof').checked;
+            const t = [];
+            t.push(from || to ? `ช่วงวันที่: ${from || 'เริ่มต้น'} ถึง ${to || 'ปัจจุบัน'}` : 'ช่วงวันที่: ทั้งหมด');
+            t.push(`ลูกค้า: ${cust || 'ทุกลูกค้า'}`);
+            const prod = document.getElementById('rProduct').value.trim();
+            if (prod) t.push(`สินค้า: ${prod}`);
+            t.push(inc ? 'รวมงานปรู๊ฟ' : 'ไม่รวมงานปรู๊ฟ');
+            return t;
+        }
+
+        function groupBy(rows, keyFn) {
+            const m = new Map();
+            rows.forEach(r => {
+                const k = keyFn(r);
+                if (!m.has(k)) m.set(k, { key: k, orders: 0, qty: 0, amount: 0, rows: [] });
+                const g = m.get(k);
+                g.orders++; g.qty += r.qty; g.amount += r.qty * r.price; g.rows.push(r);
+            });
+            return [...m.values()];
+        }
+
+        function renderReport() {
+            const body = document.getElementById('reportBody');
+            const rows = getReportRows();
+            lastReportRows = rows;
+
+            if (rows.length === 0) {
+                body.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 text-center py-12 text-slate-400">
+                    <i class="fa-solid fa-box-open text-4xl mb-3"></i><p>ไม่พบข้อมูลในช่วงที่เลือก</p></div>`;
+                return;
+            }
+
+            const totalQty = rows.reduce((s, r) => s + r.qty, 0);
+            const totalAmt = rows.reduce((s, r) => s + r.qty * r.price, 0);
+            const nProducts = new Set(rows.map(r => r.jobCode)).size;
+            const nCustomers = new Set(rows.map(r => r.customer)).size;
+
+            const stat = (label, val, unit) => `<span class="whitespace-nowrap">${label} <b class="text-slate-900">${val}</b> ${unit}</span>`;
+            const cards = `<div class="flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-600 mb-4 px-1">
+                ${stat('จำนวนครั้งที่สั่ง', fmt0(rows.length), 'ครั้ง')}
+                ${stat('จำนวนรวม', fmt0(totalQty), 'ชิ้น')}
+                ${stat('มูลค่ารวม', fmt2(totalAmt), 'บาท')}
+                ${stat('สินค้า', fmt0(nProducts), 'รายการ')}
+                ${stat('ลูกค้า', fmt0(nCustomers), 'ราย')}
+            </div>`;
+
+            const th = (t, right) => `<th class="py-2.5 px-4 ${right ? 'text-right' : ''}">${t}</th>`;
+            const section = (title, icon, inner) => `
+                <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden mb-6" style="break-inside:avoid-page;">
+                    <div class="p-4 border-b border-slate-200"><h3 class="font-bold text-slate-800 flex items-center gap-2"><i class="${icon} text-indigo-600"></i> ${title}</h3></div>
+                    <div class="overflow-x-auto">${inner}</div>
+                </section>`;
+            const tableWrap = (head, bodyHtml) => `<table class="history-table w-full text-left text-sm text-slate-600">
+                <thead class="bg-slate-50 text-xs text-slate-500 border-b border-slate-200 font-semibold"><tr>${head}</tr></thead>
+                <tbody class="divide-y divide-slate-100">${bodyHtml}</tbody></table>`;
+
+            // 1) รายเดือน
+            const months = groupBy(rows.filter(r => r.dateISO), r => r.dateISO.slice(0, 7)).sort((a, b) => a.key.localeCompare(b.key));
+            const maxMonth = Math.max(...months.map(m => m.amount), 1);
+            const monthHtml = months.map(m => `<tr>
+                <td class="py-2 px-4 font-medium text-slate-700">${monthLabel(m.key)}</td>
+                <td class="py-2 px-4 text-right">${fmt0(m.orders)}</td>
+                <td class="py-2 px-4 text-right">${fmt0(m.qty)}</td>
+                <td class="py-2 px-4 text-right font-bold text-slate-800">${fmt2(m.amount)}</td>
+                <td class="py-2 px-4 w-1/4"><div class="h-2 bg-indigo-400 rounded" style="width:${(m.amount / maxMonth * 100).toFixed(1)}%"></div></td></tr>`).join('');
+            const secMonth = section('สรุปรายเดือน', 'fa-solid fa-calendar-days',
+                tableWrap(th('เดือน') + th('ครั้งที่สั่ง', 1) + th('จำนวน (ชิ้น)', 1) + th('มูลค่า (บาท)', 1) + th(''), monthHtml));
+
+            // 2) ตามลูกค้า
+            const custs = groupBy(rows, r => r.customer || '(ไม่ระบุ)').sort((a, b) => b.amount - a.amount);
+            const custHtml = custs.map(c => `<tr>
+                <td class="py-2 px-4 font-medium text-slate-700">${escapeHtml(c.key)}</td>
+                <td class="py-2 px-4 text-right">${fmt0(c.orders)}</td>
+                <td class="py-2 px-4 text-right">${fmt0(c.qty)}</td>
+                <td class="py-2 px-4 text-right font-bold text-slate-800">${fmt2(c.amount)}</td>
+                <td class="py-2 px-4 text-right text-slate-500">${totalAmt ? (c.amount / totalAmt * 100).toFixed(1) : '0.0'}%</td></tr>`).join('');
+            const secCust = section('สรุปตามลูกค้า', 'fa-solid fa-users',
+                tableWrap(th('ลูกค้า') + th('ครั้งที่สั่ง', 1) + th('จำนวน (ชิ้น)', 1) + th('มูลค่า (บาท)', 1) + th('สัดส่วน', 1), custHtml));
+
+            // 3) ตามสินค้า (เทียบราคาฐาน/ล่าสุดจากข้อมูลทั้งหมดของสินค้านั้น)
+            const prods = groupBy(rows, r => r.jobCode).sort((a, b) => b.amount - a.amount);
+            const prodHtml = prods.map(g => {
+                const st = productStats[g.key];
+                const base = st ? st.base.price : 0, latest = st ? st.latest.price : 0;
+                const lastDate = g.rows.map(r => r.dateISO).filter(Boolean).sort().pop() || '-';
+                return `<tr>
+                    <td class="py-2 px-4"><div class="font-bold text-slate-900 text-xs break-words">${escapeHtml(g.key)}</div>
+                        <div class="text-xs text-slate-500">${escapeHtml(st ? st.customer : '')}</div>
+                        <div class="text-xs text-slate-500 break-words">${escapeHtml(st ? st.spec : '')}</div></td>
+                    <td class="py-2 px-4 text-right align-top">${fmt0(g.orders)}</td>
+                    <td class="py-2 px-4 text-right align-top">${fmt0(g.qty)}</td>
+                    <td class="py-2 px-4 text-right align-top font-bold text-slate-800">${fmt2(g.amount)}</td>
+                    <td class="py-2 px-4 text-right align-top">${fmt2(base)}</td>
+                    <td class="py-2 px-4 text-right align-top font-bold text-indigo-600">${fmt2(latest)}</td>
+                    <td class="py-2 px-4 text-right align-top">${diffBadge(latest - base)}</td>
+                    <td class="py-2 px-4 align-top whitespace-nowrap">${lastDate}</td></tr>`;
+            }).join('');
+            const secProd = section('สรุปตามสินค้า (เรียงตามมูลค่า)', 'fa-solid fa-boxes-stacked',
+                tableWrap(th('รหัสงาน / ลูกค้า / สินค้า') + th('ครั้ง', 1) + th('จำนวน', 1) + th('มูลค่า (บาท)', 1) + th('ราคาฐาน', 1) + th('ราคาล่าสุด', 1) + th('ส่วนต่าง', 1) + th('สั่งล่าสุด'), prodHtml));
+
+            // 4) สินค้าที่ราคาเปลี่ยน
+            const changed = prods.map(g => productStats[g.key]).filter(st => st && Math.abs(st.latest.price - st.base.price) >= 0.005)
+                .sort((a, b) => Math.abs(b.latest.price - b.base.price) - Math.abs(a.latest.price - a.base.price));
+            const chHtml = changed.map(st => {
+                const d = st.latest.price - st.base.price;
+                const pct = st.base.price ? (d / st.base.price * 100) : 0;
+                return `<tr>
+                    <td class="py-2 px-4"><div class="font-bold text-slate-900 text-xs break-words">${escapeHtml(st.jobCode)}</div><div class="text-xs text-slate-500">${escapeHtml(st.customer)}</div></td>
+                    <td class="py-2 px-4 text-right">${fmt2(st.base.price)}</td>
+                    <td class="py-2 px-4 text-right font-bold text-indigo-600">${fmt2(st.latest.price)}</td>
+                    <td class="py-2 px-4 text-right">${diffBadge(d)}</td>
+                    <td class="py-2 px-4 text-right">${d > 0 ? '+' : ''}${pct.toFixed(1)}%</td></tr>`;
+            }).join('');
+            const secChg = section(`สินค้าที่ราคาต่างจากราคาฐาน (${changed.length} รายการ)`, 'fa-solid fa-arrow-trend-up',
+                changed.length ? tableWrap(th('รหัสงาน / ลูกค้า') + th('ราคาฐาน', 1) + th('ราคาล่าสุด', 1) + th('ส่วนต่าง', 1) + th('%', 1), chHtml)
+                               : `<p class="text-center text-slate-400 py-6 text-sm">ไม่มีสินค้าที่ราคาเปลี่ยน</p>`);
+
+            // ถ้าผลลัพธ์เป็นสินค้าเดียว -> โชว์ประวัติรายรอบ (Run) แทนตารางสรุปตามสินค้า
+            let secDetail = "";
+            const isSingle = nProducts === 1;
+            if (isSingle) {
+                const st = productStats[rows[0].jobCode];
+                const diffCell = raw => {
+                    const n = parseFloat(raw);
+                    if (raw === "ราคาฐาน") return `<span class="text-indigo-600 text-xs font-semibold bg-indigo-50 px-2 py-0.5 rounded">ราคาฐาน</span>`;
+                    if (raw === "งานปรู๊ฟ") return `<span class="text-amber-600 text-xs font-semibold bg-amber-50 px-2 py-0.5 rounded">งานปรู๊ฟ</span>`;
+                    return isNaN(n) ? `<span class="text-slate-400">-</span>` : diffBadge(n);
+                };
+                const dHtml = rows.map(r => `<tr>
+                    <td class="py-2 px-4 text-center align-top font-bold text-indigo-700">Run ${escapeHtml(r.runNo)}</td>
+                    <td class="py-2 px-4 align-top whitespace-nowrap">${escapeHtml(r.date)}</td>
+                    <td class="py-2 px-4 align-top">${escapeHtml(r.po) || '-'}</td>
+                    <td class="py-2 px-4 text-right align-top">${fmt0(r.qty)}</td>
+                    <td class="py-2 px-4 text-right align-top font-bold text-indigo-600">${fmt2(r.price)}</td>
+                    <td class="py-2 px-4 text-right align-top">${diffCell(r.priceDiff)}</td>
+                    <td class="py-2 px-4 text-right align-top">${fmt2(r.qty * r.price)}</td>
+                    <td class="py-2 px-4 text-xs align-top break-words">${escapeHtml(r.note)}</td></tr>`).join('');
+                secDetail = section(`ประวัติการสั่งรายรอบ — ${escapeHtml(rows[0].jobCode)} (${fmt0(rows.length)} รอบ)`, 'fa-solid fa-list-ol',
+                    `<div class="px-4 pt-3 pb-1 text-xs text-slate-500">${escapeHtml(st ? st.customer : '')} • ${escapeHtml(st ? st.spec : '')}</div>` +
+                    tableWrap(th('รอบ') + th('วันที่') + th('P/O') + th('จำนวน', 1) + th('ราคา/หน่วย', 1) + th('ส่วนต่างราคา', 1) + th('มูลค่า', 1) + th('หมายเหตุ'), dHtml));
+            }
+            body.innerHTML = isSingle ? cards + secDetail + secMonth : cards + secMonth + secCust + secProd + secChg;
+        }
+
+        // --- ส่งออกรายงาน ---
+        function printReportTab() {
+            if (!lastReportRows.length) { showStatus("ไม่มีข้อมูลให้พิมพ์", "error"); return; }
+            const printArea = document.getElementById('printArea');
+            printArea.innerHTML = `
+                <div style="font-family:'Tahoma','Kanit',sans-serif; padding:8px; color:#111;">
+                    <div style="display:flex; justify-content:space-between; border-bottom:2px solid #333; padding-bottom:10px; margin-bottom:8px;">
+                        <div>
+                            <div style="font-size:18px; font-weight:bold;">รายงานสรุปการสั่งผลิต</div>
+                            <div style="font-size:11px; color:#555;">${getReportFilterText().map(escapeHtml).join(' &nbsp;|&nbsp; ')}</div>
+                        </div>
+                        <div style="font-size:11px; color:#555; text-align:right;">พิมพ์เมื่อ: ${new Date().toLocaleString('th-TH')}</div>
+                    </div>
+                    ${document.getElementById('reportBody').innerHTML}
+                </div>`;
+            printArea.style.display = 'block';
+            window.print();
+        }
+
+        function exportReportCSV() {
+            const rows = [...lastReportRows].sort((a, b) => (a.dateISO || '').localeCompare(b.dateISO || ''));
+            if (!rows.length) { showStatus("ไม่มีข้อมูลให้ดาวน์โหลด", "error"); return; }
+            const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            const lines = [['วันที่', 'P/O', 'รอบ', 'รหัสงาน', 'ลูกค้า', 'สินค้า/Spec', 'จำนวน', 'ราคา/หน่วย', 'มูลค่า', 'ส่วนต่างราคา', 'หมายเหตุ'].map(q).join(',')];
+            rows.forEach(r => lines.push([r.dateISO || r.date, r.po, r.runNo, r.jobCode, r.customer, r.spec, r.qty, r.price, (r.qty * r.price).toFixed(2), r.priceDiff, r.note].map(q).join(',')));
+            const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' }); // BOM ให้ Excel อ่านภาษาไทยถูก
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `order-report-${toISO(new Date())}.csv`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }
+
+        async function copyReportForLine() {
+            const rows = lastReportRows;
+            if (!rows.length) { showStatus("ไม่มีข้อมูลให้คัดลอก", "error"); return; }
+            const totalQty = rows.reduce((s, r) => s + r.qty, 0);
+            const totalAmt = rows.reduce((s, r) => s + r.qty * r.price, 0);
+            const custs = groupBy(rows, r => r.customer || '(ไม่ระบุ)').sort((a, b) => b.amount - a.amount).slice(0, 5);
+            const prods = groupBy(rows, r => r.jobCode).sort((a, b) => b.amount - a.amount).slice(0, 5);
+            let t = "📊 รายงานสรุปการสั่งผลิต\n" + getReportFilterText().join(' | ') + "\n\n";
+            t += `🔹 สั่งทั้งหมด ${fmt0(rows.length)} ครั้ง / ${fmt0(totalQty)} ชิ้น\n🔹 มูลค่ารวม ${fmt2(totalAmt)} บาท\n`;
+            t += "\nลูกค้าสูงสุด:\n" + custs.map((c, i) => `${i + 1}) ${c.key} — ${fmt2(c.amount)} บาท (${c.orders} ครั้ง)`).join('\n');
+            t += "\n\nสินค้าสูงสุด:\n" + prods.map((p, i) => `${i + 1}) ${p.key} — ${fmt2(p.amount)} บาท (${p.orders} ครั้ง)`).join('\n');
+            t += "\n\n(สรุปจากระบบ Label Order History App)";
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(t);
+                else {
+                    const ta = document.createElement('textarea');
+                    ta.value = t; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+                    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+                }
+                showStatus("คัดลอกสรุปแล้ว! ไปวางส่งใน LINE ได้เลย", "success");
+                setTimeout(hideStatus, 2500);
+            } catch (err) { showStatus("คัดลอกไม่สำเร็จ กรุณาลองใหม่", "error"); }
+        }
+
+        // ตั้งค่าเริ่มต้นของแท็บ
+        document.addEventListener("DOMContentLoaded", () => showTab('history'));
+    </script>
+</body>
+</html>
